@@ -3,24 +3,25 @@ import type { Book } from '../../types';
 import { useLibrary } from '../../context/LibraryContext';
 import { Badge } from '../ui/Badge';
 import { BookFormModal } from './BookFormModal';
+import { ManageCopiesModal } from './ManageCopiesModal';
 import { Modal } from '../ui/Modal';
-import { Plus, Search, Edit2, Trash2, MapPin, Library } from 'lucide-react';
+import { exportInventoryExcel } from '../../lib/excel';
+import { Plus, Search, Edit2, Trash2, MapPin, Library, Layers, Download } from 'lucide-react';
 
 export const BookManagement: React.FC = () => {
-  const { books, deleteBook, updateBook } = useLibrary();
+  const { books, bookCopies, deleteBook, syncBookCopiesCount } = useLibrary();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingBook, setEditingBook] = useState<Book | null>(null);
+  const [copiesBook, setCopiesBook] = useState<Book | null>(null);
   const [deletingBook, setDeletingBook] = useState<Book | null>(null);
 
-  // Extract categories
   const categories = useMemo(() => {
     return ['All', ...Array.from(new Set(books.map(b => b.category)))];
   }, [books]);
 
-  // Filter books
   const filteredBooks = useMemo(() => {
     return books.filter(b => {
       const q = searchQuery.toLowerCase().trim();
@@ -28,8 +29,8 @@ export const BookManagement: React.FC = () => {
         !q ||
         b.title.toLowerCase().includes(q) ||
         b.author.toLowerCase().includes(q) ||
-        b.isbn.toLowerCase().includes(q);
-
+        b.isbn.toLowerCase().includes(q) ||
+        (b.rack_number || '').toLowerCase().includes(q);
       const matchesCat = selectedCategory === 'All' || b.category === selectedCategory;
       return matchesSearch && matchesCat;
     });
@@ -41,36 +42,38 @@ export const BookManagement: React.FC = () => {
     setDeletingBook(null);
   };
 
-  const handleAdjustCopies = async (book: Book, delta: number) => {
-    const newTotal = Math.max(1, book.total_copies + delta);
-    const newAvailable = Math.max(0, Math.min(newTotal, book.available_copies + delta));
-    await updateBook(book.id, {
-      total_copies: newTotal,
-      available_copies: newAvailable
-    });
-  };
-
   return (
     <div className="space-y-6 animate-fade-in">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-white tracking-tight">Book Inventory Management</h1>
           <p className="text-xs text-slate-400 mt-1">
-            Add new volumes, edit details, update copy quantities, and maintain shelf locations.
+            Add volumes, upload cover photos, manage editions, rack numbers, and track individual physical copies.
           </p>
         </div>
 
-        <button
-          onClick={() => { setEditingBook(null); setIsFormOpen(true); }}
-          className="px-4 py-2.5 rounded-xl bg-library-600 hover:bg-library-500 text-white font-semibold text-xs transition-all shadow-lg flex items-center gap-1.5 shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add New Book</span>
-        </button>
+        <div className="flex flex-wrap gap-2 shrink-0">
+          <button
+            onClick={() => exportInventoryExcel(books, bookCopies)}
+            className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold text-xs flex items-center gap-1.5"
+          >
+            <Download className="w-4 h-4 text-emerald-400" />
+            <span>Export Excel</span>
+          </button>
+          <button
+            onClick={() => {
+              setEditingBook(null);
+              setIsFormOpen(true);
+            }}
+            className="px-4 py-2.5 rounded-xl bg-library-600 hover:bg-library-500 text-white font-semibold text-xs shadow-lg flex items-center gap-1.5"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add New Book</span>
+          </button>
+        </div>
       </div>
 
-      {/* Filter and Control Bar */}
+      {/* Filter Bar */}
       <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="relative w-full sm:w-80">
           <Search className="absolute left-3.5 top-3 w-4 h-4 text-slate-500" />
@@ -78,12 +81,12 @@ export const BookManagement: React.FC = () => {
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search inventory by title, author, ISBN..."
+            placeholder="Search title, author, ISBN, rack..."
             className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 text-xs focus:outline-none focus:border-library-500"
           />
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto">
+        <div className="flex items-center gap-2 overflow-x-auto w-full sm:w-auto scrollbar-none">
           {categories.map(cat => (
             <button
               key={cat}
@@ -100,22 +103,24 @@ export const BookManagement: React.FC = () => {
         </div>
       </div>
 
-      {/* Inventory CRUD Table */}
+      {/* Table */}
       {filteredBooks.length === 0 ? (
         <div className="p-12 rounded-3xl bg-slate-900/40 border border-slate-800 text-center space-y-3">
           <Library className="w-12 h-12 text-slate-600 mx-auto" />
-          <h3 className="text-base font-bold text-white">No books match your criteria</h3>
-          <p className="text-xs text-slate-400">Click "Add New Book" to insert a volume into the inventory.</p>
+          <h3 className="text-base font-bold text-white">No books found</h3>
+          <p className="text-xs text-slate-400">
+            Click &ldquo;Add New Book&rdquo; or use the Excel Import tab to populate your college catalog.
+          </p>
         </div>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/60 shadow-xl">
           <table className="w-full text-left text-xs text-slate-300">
             <thead className="bg-slate-950 text-slate-400 uppercase tracking-wider text-[11px] border-b border-slate-800">
               <tr>
-                <th className="py-3.5 px-4 font-semibold">Book Info</th>
+                <th className="py-3.5 px-4 font-semibold">Book & Edition</th>
                 <th className="py-3.5 px-4 font-semibold">ISBN & Category</th>
-                <th className="py-3.5 px-4 font-semibold">Shelf Location</th>
-                <th className="py-3.5 px-4 font-semibold">Copies (Avail / Total)</th>
+                <th className="py-3.5 px-4 font-semibold">Rack Location</th>
+                <th className="py-3.5 px-4 font-semibold">Availability</th>
                 <th className="py-3.5 px-4 font-semibold text-right">Actions</th>
               </tr>
             </thead>
@@ -129,9 +134,14 @@ export const BookManagement: React.FC = () => {
                         alt={book.title}
                         className="w-10 h-14 object-cover rounded bg-slate-950 shrink-0"
                       />
-                      <div>
+                      <div className="min-w-0">
                         <h4 className="font-bold text-white max-w-xs truncate">{book.title}</h4>
-                        <p className="text-[11px] text-slate-400">by {book.author}</p>
+                        <p className="text-[11px] text-slate-400 truncate max-w-xs">
+                          by {book.author}
+                        </p>
+                        <p className="text-[10px] text-library-300 font-medium">
+                          {book.edition || '1st Edition'}
+                        </p>
                       </div>
                     </div>
                   </td>
@@ -142,32 +152,46 @@ export const BookManagement: React.FC = () => {
                     </div>
                   </td>
                   <td className="py-3.5 px-4">
-                    <span className="flex items-center gap-1.5 text-slate-300">
-                      <MapPin className="w-3.5 h-3.5 text-library-400 shrink-0" />
-                      <span>{book.location}</span>
-                    </span>
+                    <div className="space-y-0.5">
+                      <span className="flex items-center gap-1 text-white font-mono font-semibold">
+                        <MapPin className="w-3.5 h-3.5 text-library-400 shrink-0" />
+                        {book.rack_number || book.location}
+                      </span>
+                      <span className="text-[10px] text-slate-500 block">{book.location}</span>
+                    </div>
                   </td>
                   <td className="py-3.5 px-4">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-emerald-400">{book.available_copies}</span>
-                      <span className="text-slate-500">/</span>
-                      <span className="font-bold text-slate-200">{book.total_copies}</span>
-                      
-                      {/* Copy Adjuster Buttons */}
-                      <div className="flex items-center gap-1 ml-2">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          status={book.available_copies > 0 ? 'Available' : 'Unavailable'}
+                          size="sm"
+                        />
+                        <span className="font-bold text-slate-200">
+                          {book.available_copies}/{book.total_copies}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
                         <button
-                          onClick={() => handleAdjustCopies(book, -1)}
-                          title="Reduce 1 copy"
-                          className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center text-xs"
+                          onClick={() => syncBookCopiesCount(book.id, Math.max(0, book.total_copies - 1))}
+                          title="Remove 1 available copy"
+                          className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center"
                         >
                           -
                         </button>
                         <button
-                          onClick={() => handleAdjustCopies(book, 1)}
+                          onClick={() => syncBookCopiesCount(book.id, book.total_copies + 1)}
                           title="Add 1 copy"
-                          className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center text-xs"
+                          className="w-5 h-5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold flex items-center justify-center"
                         >
                           +
+                        </button>
+                        <button
+                          onClick={() => setCopiesBook(book)}
+                          className="ml-1 px-2 py-0.5 rounded bg-library-500/15 hover:bg-library-500/25 text-library-300 border border-library-500/30 text-[10px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <Layers className="w-3 h-3" />
+                          Copies
                         </button>
                       </div>
                     </div>
@@ -175,7 +199,10 @@ export const BookManagement: React.FC = () => {
                   <td className="py-3.5 px-4 text-right">
                     <div className="flex items-center justify-end gap-2">
                       <button
-                        onClick={() => { setEditingBook(book); setIsFormOpen(true); }}
+                        onClick={() => {
+                          setEditingBook(book);
+                          setIsFormOpen(true);
+                        }}
                         className="p-1.5 rounded-lg bg-slate-800 hover:bg-library-600 text-slate-300 hover:text-white transition-colors"
                         title="Edit Book"
                       >
@@ -197,16 +224,25 @@ export const BookManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Add / Edit Form Modal */}
       {isFormOpen && (
         <BookFormModal
           isOpen={isFormOpen}
-          onClose={() => { setIsFormOpen(false); setEditingBook(null); }}
+          onClose={() => {
+            setIsFormOpen(false);
+            setEditingBook(null);
+          }}
           initialBook={editingBook}
         />
       )}
 
-      {/* Delete Confirm Modal */}
+      {copiesBook && (
+        <ManageCopiesModal
+          book={books.find(b => b.id === copiesBook.id) || copiesBook}
+          isOpen={Boolean(copiesBook)}
+          onClose={() => setCopiesBook(null)}
+        />
+      )}
+
       {deletingBook && (
         <Modal
           isOpen={Boolean(deletingBook)}
@@ -215,18 +251,18 @@ export const BookManagement: React.FC = () => {
         >
           <div className="space-y-4 text-xs">
             <p className="text-slate-300">
-              Are you sure you want to remove <strong className="text-white">"{deletingBook.title}"</strong> from the library catalog? This action will remove all inventory records.
+              Remove <strong className="text-white">&ldquo;{deletingBook.title}&rdquo;</strong> and all its copy records from the catalog? Active borrowed books cannot be deleted.
             </p>
             <div className="flex items-center gap-3 pt-3">
               <button
                 onClick={() => setDeletingBook(null)}
-                className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold transition-colors"
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold"
               >
                 Cancel
               </button>
               <button
                 onClick={handleDeleteConfirm}
-                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold transition-colors shadow-lg"
+                className="flex-1 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold shadow-lg"
               >
                 Confirm Delete
               </button>
